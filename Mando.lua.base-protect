@@ -1,0 +1,590 @@
+-- Mando Hub - Base Protector V3
+
+if not game:IsLoaded() then
+    game.Loaded:Wait()
+end
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Stats = game:GetService("Stats")
+
+local LocalPlayer = Players.LocalPlayer
+while not LocalPlayer do
+    task.wait()
+    LocalPlayer = Players.LocalPlayer
+end
+
+local isMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+
+local adminRemote = nil
+local notificationRemote = nil
+
+task.spawn(function()
+    local Packages = ReplicatedStorage:WaitForChild("Packages", 5)
+    if Packages then
+        local Net = Packages:WaitForChild("Net", 5)
+        if Net then
+            adminRemote = Net:FindFirstChild("RE/352aad5B-c786-4998-886b-3e4fa390721e")
+            if adminRemote and adminRemote:IsA("RemoteEvent") then
+                warn("✅ Found Admin Remote:", adminRemote:GetFullName())
+            else
+                for _, obj in pairs(Net:GetChildren()) do
+                    if obj:IsA("RemoteEvent") and obj.Name:lower():find("352aad5") then
+                        adminRemote = obj
+                        break
+                    end
+                end
+            end
+            notificationRemote = Net:FindFirstChild("RE/NotificationService/Notify")
+        end
+    end
+    if not adminRemote then
+        for _, obj in pairs(game:GetDescendants()) do
+            if obj:IsA("RemoteEvent") and obj.Name:lower():find("352aad5") then
+                adminRemote = obj
+                break
+            end
+        end
+    end
+    warn(adminRemote and "✅ Admin Remote ready" or "❌ Admin Remote not found!")
+end)
+
+local spamKickEnabled = false
+local spamNoKickEnabled = false
+local antiTPEnabled = false
+local punishedPlayers = {}
+local antiTPCooldowns = {}
+
+local priorityCommands = {"rocket", "balloon"}
+local secondaryCommands = {"inverse", "tiny", "morph", "jumpscare"}
+local defenseCommand = "balloon"
+
+local function sendCommand(command, targetPlayer)
+    if not adminRemote then return end
+    task.spawn(function()
+        pcall(function()
+            adminRemote:FireServer("78a772b6-9e1c-4827-ab8b-04a07838f298", targetPlayer, command)
+        end)
+    end)
+end
+
+function findMyPlot()
+    local plotsFolder = workspace:FindFirstChild("Plots")
+    if not plotsFolder then return nil end
+    for _, plot in pairs(plotsFolder:GetChildren()) do
+        local plotSign = plot:FindFirstChild("PlotSign")
+        if plotSign then
+            local yourBase = plotSign:FindFirstChild("YourBase")
+            if yourBase and yourBase:IsA("BillboardGui") and yourBase.Enabled then
+                return plot
+            end
+        end
+    end
+    local playerName = LocalPlayer.Name
+    for _, plot in pairs(plotsFolder:GetChildren()) do
+        if string.find(plot.Name, playerName) then return plot end
+        local owner = plot:FindFirstChild("Owner")
+        if owner and owner.Value == LocalPlayer then return plot end
+    end
+    local character = LocalPlayer.Character
+    if character then
+        local hrp = character:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            for _, plot in pairs(plotsFolder:GetChildren()) do
+                local plotPart = plot:FindFirstChild("PlotPart") or plot:FindFirstChild("Base")
+                if plotPart and plotPart:IsA("BasePart") then
+                    if (hrp.Position - plotPart.Position).Magnitude < 100 then return plot end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function getPlayersInMyPlot()
+    local myPlot = findMyPlot()
+    if not myPlot then return {} end
+    local playersInPlot = {}
+    local plotPosition = myPlot:GetPivot().Position
+    local plotSize = 120
+    local decorations = myPlot:FindFirstChild("Decorations")
+    if decorations then
+        local model = decorations:FindFirstChild("Model")
+        if model then plotPosition = model:GetPivot().Position end
+    end
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+            if hrp and (hrp.Position - plotPosition).Magnitude < plotSize then
+                table.insert(playersInPlot, player)
+            end
+        end
+    end
+    return playersInPlot
+end
+
+local function executeAPSpam(targetUsername, shouldKick)
+    if not targetUsername or targetUsername == "" then return end
+    local targetPlayer = nil
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player.Name == targetUsername then targetPlayer = player break end
+    end
+    if not targetPlayer then return end
+    sendCommand("balloon", targetPlayer)
+    task.wait(0.02)
+    sendCommand("jail", targetPlayer)
+    task.wait(0.03)
+    for _, cmd in ipairs(priorityCommands) do sendCommand(cmd, targetPlayer) end
+    task.wait(0.03)
+    for _, cmd in ipairs(secondaryCommands) do sendCommand(cmd, targetPlayer) end
+    if shouldKick then
+        task.wait(0.1)
+        LocalPlayer:Kick("Protected by Mando Hub")
+    end
+end
+
+local function executeDefense(targetPlayerName, shouldKick)
+    if (shouldKick and not spamKickEnabled) or (not shouldKick and not spamNoKickEnabled) then return end
+    if punishedPlayers[targetPlayerName] then return end
+    punishedPlayers[targetPlayerName] = true
+    local targetPlayer = nil
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player.Name == targetPlayerName then targetPlayer = player break end
+    end
+    if not targetPlayer then return end
+    sendCommand(defenseCommand, targetPlayer)
+    task.wait(0.05)
+    executeAPSpam(targetPlayerName, shouldKick)
+    task.delay(30, function() punishedPlayers[targetPlayerName] = nil end)
+end
+
+local function executeAntiTP(targetPlayerName)
+    if not antiTPEnabled then return end
+    if antiTPCooldowns[targetPlayerName] then return end
+    antiTPCooldowns[targetPlayerName] = true
+    local targetPlayer = nil
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player.Name == targetPlayerName then targetPlayer = player break end
+    end
+    if not targetPlayer then return end
+    sendCommand("balloon", targetPlayer)
+    task.wait(0.02)
+    sendCommand("jail", targetPlayer)
+    task.delay(5, function() antiTPCooldowns[targetPlayerName] = nil end)
+end
+
+local function stripTags(str)
+    return string.gsub(str, "<.->", "")
+end
+
+local function startAntiTP()
+    task.spawn(function()
+        task.wait(3)
+        local myPlot = findMyPlot()
+        if not myPlot then return end
+        local myDecorations = myPlot:FindFirstChild("Decorations")
+        local myAnimals = myPlot:FindFirstChild("AnimalPodiums")
+        local detectedPlayers = {}
+        while task.wait(0.1) do
+            if not antiTPEnabled then continue end
+            if not myDecorations then myDecorations = myPlot:FindFirstChild("Decorations") end
+            if not myAnimals then myAnimals = myPlot:FindFirstChild("AnimalPodiums") end
+            local playersInPlot = getPlayersInMyPlot()
+            for _, player in ipairs(playersInPlot) do
+                if player.Character then
+                    local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+                    if hrp then
+                        local tooClose = false
+                        if myDecorations then
+                            local decorModel = myDecorations:FindFirstChild("Model")
+                            if decorModel and (hrp.Position - decorModel:GetPivot().Position).Magnitude < 20 then
+                                tooClose = true
+                            end
+                        end
+                        if myAnimals and not tooClose then
+                            for _, animalPodium in ipairs(myAnimals:GetChildren()) do
+                                for _, part in ipairs(animalPodium:GetDescendants()) do
+                                    if part:IsA("BasePart") then
+                                        part.CanTouch = true
+                                        for _, touchingPart in ipairs(part:GetTouchingParts()) do
+                                            if touchingPart.Parent == player.Character then
+                                                tooClose = true break
+                                            end
+                                        end
+                                        if tooClose then break end
+                                    end
+                                end
+                                if tooClose then break end
+                            end
+                        end
+                        if tooClose and not detectedPlayers[player.Name] then
+                            detectedPlayers[player.Name] = true
+                            executeAntiTP(player.Name)
+                            task.delay(2, function() detectedPlayers[player.Name] = nil end)
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end
+
+local function findClosestThief(playersInPlot, myPlot)
+    local myDecorations = myPlot:FindFirstChild("Decorations")
+    local myAnimals = myPlot:FindFirstChild("AnimalPodiums")
+    local closestPlayer, closestDistance = nil, math.huge
+    for _, player in ipairs(playersInPlot) do
+        if player.Character then
+            local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                local minDist = math.huge
+                if myDecorations then
+                    local decorModel = myDecorations:FindFirstChild("Model")
+                    if decorModel then
+                        minDist = math.min(minDist, (hrp.Position - decorModel:GetPivot().Position).Magnitude)
+                    end
+                end
+                if myAnimals then
+                    for _, animal in ipairs(myAnimals:GetChildren()) do
+                        minDist = math.min(minDist, (hrp.Position - animal:GetPivot().Position).Magnitude)
+                    end
+                end
+                if minDist < closestDistance then
+                    closestDistance = minDist
+                    closestPlayer = player
+                end
+            end
+        end
+    end
+    return closestPlayer
+end
+
+local function startBaseDefender()
+    local myPlot = nil
+    for i = 1, 10 do
+        myPlot = findMyPlot()
+        if myPlot then break end
+        task.wait(1)
+    end
+    if not myPlot then return end
+
+    local function handleSteal()
+        task.wait(0.005)
+        local playersInPlot = getPlayersInMyPlot()
+        if #playersInPlot == 0 then return end
+        local thief = #playersInPlot == 1 and playersInPlot[1] or findClosestThief(playersInPlot, myPlot)
+        if thief then
+            executeDefense(thief.Name, spamKickEnabled)
+        end
+    end
+
+    task.spawn(function()
+        if notificationRemote then
+            notificationRemote.OnClientEvent:Connect(function(msg)
+                if typeof(msg) ~= "string" then return end
+                if msg:find("Someone is stealing your") or msg:find("Someone is robbing your") then
+                    task.spawn(handleSteal)
+                end
+            end)
+        else
+            local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+            local trackedTexts = {}
+            RunService.RenderStepped:Connect(function()
+                if not spamKickEnabled and not spamNoKickEnabled then return end
+                for _, gui in ipairs(playerGui:GetDescendants()) do
+                    if (gui:IsA("TextLabel") or gui:IsA("TextButton")) and gui.Visible then
+                        local text = gui.Text
+                        if text and text ~= "" then
+                            local lowerText = string.lower(stripTags(text))
+                            if (lowerText:find("stealing") or lowerText:find("robbing")) and not trackedTexts[gui] then
+                                trackedTexts[gui] = true
+                                task.spawn(handleSteal)
+                                task.delay(5, function() trackedTexts[gui] = nil end)
+                                break
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+    end)
+end
+
+-- ========================
+-- MANDO HUB GUI
+-- ========================
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "MandoHubProtector"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local controlPanel = Instance.new("Frame")
+controlPanel.Name = "ControlPanel"
+controlPanel.Size = UDim2.new(0, 240, 0, 220)
+controlPanel.Position = UDim2.new(1, -250, 0, 10)
+controlPanel.BackgroundColor3 = Color3.fromRGB(8, 0, 20)
+controlPanel.BackgroundTransparency = 0.05
+controlPanel.BorderSizePixel = 0
+controlPanel.Active = true
+controlPanel.Draggable = true
+controlPanel.Parent = screenGui
+
+Instance.new("UICorner", controlPanel).CornerRadius = UDim.new(0, 12)
+
+-- Animated neon purple/cyan border
+local panelStroke = Instance.new("UIStroke")
+panelStroke.Color = Color3.fromRGB(150, 0, 255)
+panelStroke.Thickness = 2.5
+panelStroke.Transparency = 0
+panelStroke.Parent = controlPanel
+
+local strokeAngle = 0
+RunService.Heartbeat:Connect(function(dt)
+    strokeAngle = (strokeAngle + dt * 2) % (math.pi * 2)
+    local t = 0.5 + math.sin(strokeAngle * 3) * 0.5
+    panelStroke.Color = Color3.fromRGB(
+        math.floor(150 * (1 - t)),
+        math.floor(180 * t),
+        255
+    )
+    panelStroke.Thickness = 2 + math.sin(strokeAngle * 4) * 1
+end)
+
+-- Background gradient
+local bgGrad = Instance.new("UIGradient")
+bgGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(8, 0, 28)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(15, 5, 45)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(5, 0, 20))
+})
+bgGrad.Rotation = 135
+bgGrad.Parent = controlPanel
+
+-- Title Bar
+local titleBar = Instance.new("Frame")
+titleBar.Size = UDim2.new(1, 0, 0, 35)
+titleBar.BackgroundColor3 = Color3.fromRGB(18, 5, 40)
+titleBar.BorderSizePixel = 0
+titleBar.Parent = controlPanel
+Instance.new("UICorner", titleBar).CornerRadius = UDim.new(0, 12)
+
+local titleBarGrad = Instance.new("UIGradient")
+titleBarGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(80, 20, 160)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 80, 180))
+})
+titleBarGrad.Rotation = 45
+titleBarGrad.Parent = titleBar
+
+local panelTitle = Instance.new("TextLabel")
+panelTitle.Size = UDim2.new(1, -65, 0, 35)
+panelTitle.Position = UDim2.new(0, 12, 0, 0)
+panelTitle.BackgroundTransparency = 1
+panelTitle.Text = "Mando Hub"
+panelTitle.TextColor3 = Color3.fromRGB(200, 150, 255)
+panelTitle.TextSize = 14
+panelTitle.Font = Enum.Font.GothamBold
+panelTitle.TextXAlignment = Enum.TextXAlignment.Left
+panelTitle.Parent = titleBar
+
+-- Animated title color
+task.spawn(function()
+    while true do
+        TweenService:Create(panelTitle, TweenInfo.new(2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+            TextColor3 = Color3.fromRGB(80, 200, 255)
+        }):Play()
+        task.wait(2)
+        TweenService:Create(panelTitle, TweenInfo.new(2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+            TextColor3 = Color3.fromRGB(200, 150, 255)
+        }):Play()
+        task.wait(2)
+    end
+end)
+
+-- Minimize Button
+local minimizeButton = Instance.new("TextButton")
+minimizeButton.Size = UDim2.new(0, 24, 0, 24)
+minimizeButton.Position = UDim2.new(1, -54, 0, 5.5)
+minimizeButton.BackgroundColor3 = Color3.fromRGB(80, 30, 160)
+minimizeButton.Text = "─"
+minimizeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+minimizeButton.TextSize = 14
+minimizeButton.Font = Enum.Font.GothamBold
+minimizeButton.Parent = titleBar
+Instance.new("UICorner", minimizeButton).CornerRadius = UDim.new(0, 6)
+
+-- Close Button
+local closeButton = Instance.new("TextButton")
+closeButton.Size = UDim2.new(0, 24, 0, 24)
+closeButton.Position = UDim2.new(1, -26, 0, 5.5)
+closeButton.BackgroundColor3 = Color3.fromRGB(180, 40, 200)
+closeButton.Text = "×"
+closeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeButton.TextSize = 18
+closeButton.Font = Enum.Font.GothamBold
+closeButton.Parent = titleBar
+Instance.new("UICorner", closeButton).CornerRadius = UDim.new(0, 6)
+
+minimizeButton.MouseEnter:Connect(function()
+    TweenService:Create(minimizeButton, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(110, 50, 200)}):Play()
+end)
+minimizeButton.MouseLeave:Connect(function()
+    TweenService:Create(minimizeButton, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(80, 30, 160)}):Play()
+end)
+closeButton.MouseEnter:Connect(function()
+    TweenService:Create(closeButton, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(210, 60, 230)}):Play()
+end)
+closeButton.MouseLeave:Connect(function()
+    TweenService:Create(closeButton, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(180, 40, 200)}):Play()
+end)
+
+-- Content Container
+local contentContainer = Instance.new("Frame")
+contentContainer.Size = UDim2.new(1, -16, 1, -43)
+contentContainer.Position = UDim2.new(0, 8, 0, 39)
+contentContainer.BackgroundTransparency = 1
+contentContainer.Parent = controlPanel
+
+-- Toggle button factory
+local function createToggleButton(text, yPos, enabled, onColor)
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(1, 0, 0, 52)
+    button.Position = UDim2.new(0, 0, 0, yPos)
+    button.BackgroundColor3 = Color3.fromRGB(12, 5, 30)
+    button.BorderSizePixel = 0
+    button.Text = ""
+    button.AutoButtonColor = false
+    button.Parent = contentContainer
+    Instance.new("UICorner", button).CornerRadius = UDim.new(0, 8)
+
+    local btnStroke = Instance.new("UIStroke")
+    btnStroke.Color = enabled and onColor or Color3.fromRGB(60, 20, 100)
+    btnStroke.Thickness = 1.5
+    btnStroke.Transparency = enabled and 0 or 0.5
+    btnStroke.Parent = button
+
+    local btnGradient = Instance.new("UIGradient")
+    btnGradient.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, enabled and onColor or Color3.fromRGB(12, 5, 30)),
+        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(12, 5, 30)),
+        ColorSequenceKeypoint.new(1, enabled and onColor or Color3.fromRGB(12, 5, 30))
+    })
+    btnGradient.Transparency = NumberSequence.new(0.85)
+    btnGradient.Rotation = 90
+    btnGradient.Parent = button
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -62, 1, 0)
+    label.Position = UDim2.new(0, 10, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = enabled and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(160, 130, 200)
+    label.TextSize = 11
+    label.Font = Enum.Font.GothamBold
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.TextWrapped = true
+    label.Parent = button
+
+    local switchBG = Instance.new("Frame")
+    switchBG.Size = UDim2.new(0, 42, 0, 22)
+    switchBG.Position = UDim2.new(1, -46, 0.5, -11)
+    switchBG.BackgroundColor3 = enabled and onColor or Color3.fromRGB(30, 10, 60)
+    switchBG.BorderSizePixel = 0
+    switchBG.Parent = button
+    Instance.new("UICorner", switchBG).CornerRadius = UDim.new(1, 0)
+
+    local slider = Instance.new("Frame")
+    slider.Size = UDim2.new(0, 16, 0, 16)
+    slider.Position = enabled and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+    slider.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    slider.BorderSizePixel = 0
+    slider.Parent = switchBG
+    Instance.new("UICorner", slider).CornerRadius = UDim.new(1, 0)
+
+    button.MouseEnter:Connect(function()
+        TweenService:Create(button, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(20, 10, 45)}):Play()
+    end)
+    button.MouseLeave:Connect(function()
+        TweenService:Create(button, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(12, 5, 30)}):Play()
+    end)
+
+    return button, btnStroke, switchBG, slider, onColor, label, btnGradient
+end
+
+local spamKickButton, spamKickStroke, spamKickBG, spamKickSlider, spamKickOnColor, spamKickLabel, spamKickGradient = createToggleButton(
+    "SPAM IF STEALING (KICK)", 0, spamKickEnabled, Color3.fromRGB(220, 60, 120)
+)
+local spamNoKickButton, spamNoKickStroke, spamNoKickBG, spamNoKickSlider, spamNoKickOnColor, spamNoKickLabel, spamNoKickGradient = createToggleButton(
+    "SPAM IF STEALING (NO KICK)", 58, spamNoKickEnabled, Color3.fromRGB(60, 200, 140)
+)
+local antiTPButton, antiTPStroke, antiTPBG, antiTPSlider, antiTPOnColor, antiTPLabel, antiTPGradient = createToggleButton(
+    "ANTI-TP SCAM (RECOMMENDED)", 116, antiTPEnabled, Color3.fromRGB(160, 80, 255)
+)
+
+-- Toggle logic helper
+local function applyToggle(enabled, onColor, stroke, bg, slider_, label_, gradient_)
+    local tweenInfo = TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local offBg = Color3.fromRGB(30, 10, 60)
+    local offStroke = Color3.fromRGB(60, 20, 100)
+    TweenService:Create(stroke, tweenInfo, {Color = enabled and onColor or offStroke, Transparency = enabled and 0 or 0.5}):Play()
+    TweenService:Create(bg, tweenInfo, {BackgroundColor3 = enabled and onColor or offBg}):Play()
+    TweenService:Create(slider_, tweenInfo, {Position = enabled and UDim2.new(1,-19,0.5,-8) or UDim2.new(0,3,0.5,-8)}):Play()
+    TweenService:Create(label_, tweenInfo, {TextColor3 = enabled and Color3.fromRGB(255,255,255) or Color3.fromRGB(160,130,200)}):Play()
+    local offColor = Color3.fromRGB(12, 5, 30)
+    gradient_.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, enabled and onColor or offColor),
+        ColorSequenceKeypoint.new(0.5, offColor),
+        ColorSequenceKeypoint.new(1, enabled and onColor or offColor)
+    })
+end
+
+spamKickButton.MouseButton1Click:Connect(function()
+    spamKickEnabled = not spamKickEnabled
+    applyToggle(spamKickEnabled, spamKickOnColor, spamKickStroke, spamKickBG, spamKickSlider, spamKickLabel, spamKickGradient)
+end)
+
+spamNoKickButton.MouseButton1Click:Connect(function()
+    spamNoKickEnabled = not spamNoKickEnabled
+    applyToggle(spamNoKickEnabled, spamNoKickOnColor, spamNoKickStroke, spamNoKickBG, spamNoKickSlider, spamNoKickLabel, spamNoKickGradient)
+end)
+
+antiTPButton.MouseButton1Click:Connect(function()
+    antiTPEnabled = not antiTPEnabled
+    applyToggle(antiTPEnabled, antiTPOnColor, antiTPStroke, antiTPBG, antiTPSlider, antiTPLabel, antiTPGradient)
+end)
+
+-- Minimize
+local isMinimized = false
+local originalSize = controlPanel.Size
+
+minimizeButton.MouseButton1Click:Connect(function()
+    isMinimized = not isMinimized
+    local tweenInfo = TweenInfo.new(0.3, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+    if isMinimized then
+        TweenService:Create(controlPanel, tweenInfo, {Size = UDim2.new(0, 240, 0, 35)}):Play()
+        minimizeButton.Text = "□"
+        contentContainer.Visible = false
+    else
+        TweenService:Create(controlPanel, tweenInfo, {Size = originalSize}):Play()
+        minimizeButton.Text = "─"
+        contentContainer.Visible = true
+    end
+end)
+
+closeButton.MouseButton1Click:Connect(function()
+    TweenService:Create(controlPanel, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
+        Size = UDim2.new(0, 0, 0, 0),
+        Position = UDim2.new(1, -125, 0, 120)
+    }):Play()
+    task.wait(0.3)
+    screenGui:Destroy()
+end)
+
+startBaseDefender()
+startAntiTP()
+
+print("✅ Mando Hub - Base Protector loaded!")
